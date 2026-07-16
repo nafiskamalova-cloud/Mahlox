@@ -1,0 +1,1229 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+local mouse = localPlayer:GetMouse()
+
+local UPDATE_RATE = 5
+local KEY_URL = "https://link-center.net/6729285/hmqEXoMfTjc2"
+local REQUIRED_KEY = "và¸à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡à¹‡"
+
+local guiToggleKey = Enum.KeyCode.K
+local waitingForKeybind = false
+local guiVisible = true
+local toggleGuiVisibility = nil
+
+local unlocked = false
+local chamsEnabled = false
+local tracersEnabled = false
+local updateThread = nil
+local colorConnection = nil
+
+local color1Hue = 0
+local color2Hue = 0.66
+local color1Brightness = 1
+local color2Brightness = 1
+local color1Opacity = 1
+local color2Opacity = 1
+local color1Rainbow = false
+local color2Rainbow = true
+
+local tracerHue = 0.55
+local tracerBrightness = 1
+local tracerOpacity = 1
+local tracerRainbow = false
+local tracerWidth = 0.16
+local tracerLifetime = 0.18
+local tracerRange = 1500
+local tracerTextureId = ""
+local tracerSoundId = "rbxassetid://6656872710"
+
+local activeSlider = nil
+local keybindButton = nil
+
+local function assetId(text)
+	text = tostring(text or ""):gsub("%s+", "")
+	if text == "" then
+		return ""
+	end
+	if text:find("rbxassetid://") then
+		return text
+	end
+	return "rbxassetid://" .. text
+end
+
+local function getChamsName(player)
+	return "ChamsCharacter_" .. player.UserId
+end
+
+local function getColor(hue, brightness)
+	return Color3.fromHSV(hue % 1, 1, brightness)
+end
+
+local function getRainbowHue(offset)
+	return (tick() * 0.25 + offset) % 1
+end
+
+local function clearOldChams(player)
+	local oldChams = workspace:FindFirstChild(getChamsName(player))
+	if oldChams then
+		oldChams:Destroy()
+	end
+
+	local character = player.Character
+	if character then
+		local oldVisible = character:FindFirstChild("VisibleHighlight")
+		if oldVisible then
+			oldVisible:Destroy()
+		end
+	end
+end
+
+local function clearAllChams()
+	for _, player in ipairs(Players:GetPlayers()) do
+		clearOldChams(player)
+	end
+end
+
+local function applyColors()
+	if not unlocked then
+		return
+	end
+
+	for index, player in ipairs(Players:GetPlayers()) do
+		if player ~= localPlayer then
+			local character = player.Character
+			local chamsCharacter = workspace:FindFirstChild(getChamsName(player))
+			local visibleHighlight = character and character:FindFirstChild("VisibleHighlight")
+			local hiddenHighlight = chamsCharacter and chamsCharacter:FindFirstChild("HiddenHighlight")
+
+			local finalColor1Hue = color1Rainbow and getRainbowHue(index * 0.08) or color1Hue
+			local finalColor2Hue = color2Rainbow and getRainbowHue(index * 0.08 + 0.5) or color2Hue
+
+			if visibleHighlight then
+				visibleHighlight.FillColor = getColor(finalColor1Hue, color1Brightness)
+				visibleHighlight.FillTransparency = 1 - color1Opacity
+			end
+
+			if hiddenHighlight then
+				hiddenHighlight.FillColor = getColor(finalColor2Hue, color2Brightness)
+				hiddenHighlight.FillTransparency = 1 - color2Opacity
+			end
+		end
+	end
+end
+
+local function createChams(player)
+	if not unlocked or not chamsEnabled or player == localPlayer then
+		return
+	end
+
+	local character = player.Character
+	if not character then
+		clearOldChams(player)
+		return
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		clearOldChams(player)
+		return
+	end
+
+	clearOldChams(player)
+
+	local chamsCharacter = Instance.new("Model")
+	chamsCharacter.Name = getChamsName(player)
+	chamsCharacter.Parent = workspace
+
+	local function cloneCharacterPart(part)
+		local clone = part:Clone()
+		clone.Name = part.Name .. "_Cham"
+		clone.Parent = chamsCharacter
+		clone:ClearAllChildren()
+
+		clone.Anchored = false
+		clone.CanCollide = false
+		clone.CanTouch = false
+		clone.CanQuery = false
+		clone.Massless = true
+
+		if clone:IsA("MeshPart") then
+			clone.TextureID = ""
+		end
+
+		clone.Size = clone.Size * 0.99
+
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = clone
+		weld.Part1 = part
+		weld.Parent = clone
+	end
+
+	for _, child in ipairs(character:GetChildren()) do
+		if child:IsA("BasePart") then
+			cloneCharacterPart(child)
+		end
+	end
+
+	local visibleHighlight = Instance.new("Highlight")
+	visibleHighlight.Name = "VisibleHighlight"
+	visibleHighlight.Parent = character
+	visibleHighlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	visibleHighlight.OutlineTransparency = 1
+
+	local hiddenHighlight = Instance.new("Highlight")
+	hiddenHighlight.Name = "HiddenHighlight"
+	hiddenHighlight.Parent = chamsCharacter
+	hiddenHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hiddenHighlight.OutlineTransparency = 1
+
+	applyColors()
+end
+
+local function updateAllChams()
+	if not unlocked or not chamsEnabled then
+		return
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= localPlayer then
+			createChams(player)
+		end
+	end
+end
+
+local function startColorLoop()
+	if colorConnection then
+		return
+	end
+
+	colorConnection = RunService.RenderStepped:Connect(function()
+		if unlocked and chamsEnabled then
+			applyColors()
+		end
+	end)
+end
+
+local function stopColorLoop()
+	if colorConnection then
+		colorConnection:Disconnect()
+		colorConnection = nil
+	end
+end
+
+local function startChams()
+	if not unlocked or updateThread then
+		return
+	end
+
+	chamsEnabled = true
+	updateAllChams()
+	startColorLoop()
+
+	updateThread = task.spawn(function()
+		while unlocked and chamsEnabled do
+			updateAllChams()
+			task.wait(UPDATE_RATE)
+		end
+
+		updateThread = nil
+	end)
+end
+
+local function stopChams()
+	chamsEnabled = false
+	stopColorLoop()
+	clearAllChams()
+end
+
+local function getRootPart()
+	local character = localPlayer.Character
+	return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+local function playTracerSound(rootPart)
+	local sound = Instance.new("Sound")
+	sound.SoundId = tracerSoundId
+	sound.Volume = 1
+	sound.PlaybackSpeed = 1
+	sound.Parent = rootPart
+	sound:Play()
+
+	task.delay(2, function()
+		if sound then
+			sound:Destroy()
+		end
+	end)
+end
+
+local function createImpactBurst(position)
+	local burstPart = Instance.new("Part")
+	burstPart.Name = "LocalTracerImpact"
+	burstPart.Anchored = true
+	burstPart.CanCollide = false
+	burstPart.CanTouch = false
+	burstPart.CanQuery = false
+	burstPart.Transparency = 1
+	burstPart.Size = Vector3.new(0.2, 0.2, 0.2)
+	burstPart.CFrame = CFrame.new(position)
+	burstPart.Parent = workspace
+
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = burstPart
+
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "LocalTracerBurst"
+	emitter.Texture = "rbxassetid://243660364"
+	emitter.Color = ColorSequence.new(getColor(tracerRainbow and getRainbowHue(0) or tracerHue, tracerBrightness))
+	emitter.LightEmission = 1
+	emitter.Rate = 0
+	emitter.Lifetime = NumberRange.new(0.18, 0.38)
+	emitter.Speed = NumberRange.new(18, 32)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, tracerWidth * 4),
+		NumberSequenceKeypoint.new(1, 0)
+	})
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1 - tracerOpacity),
+		NumberSequenceKeypoint.new(1, 1)
+	})
+	emitter.Parent = attachment
+	emitter:Emit(24)
+
+	task.delay(1, function()
+		if burstPart then
+			burstPart:Destroy()
+		end
+	end)
+end
+
+local function createTracerBeam(startPosition, endPosition)
+	local startPart = Instance.new("Part")
+	startPart.Name = "LocalTracerStart"
+	startPart.Anchored = true
+	startPart.CanCollide = false
+	startPart.CanTouch = false
+	startPart.CanQuery = false
+	startPart.Transparency = 1
+	startPart.Size = Vector3.new(0.1, 0.1, 0.1)
+	startPart.CFrame = CFrame.new(startPosition)
+	startPart.Parent = workspace
+
+	local endPart = Instance.new("Part")
+	endPart.Name = "LocalTracerEnd"
+	endPart.Anchored = true
+	endPart.CanCollide = false
+	endPart.CanTouch = false
+	endPart.CanQuery = false
+	endPart.Transparency = 1
+	endPart.Size = Vector3.new(0.1, 0.1, 0.1)
+	endPart.CFrame = CFrame.new(endPosition)
+	endPart.Parent = workspace
+
+	local startAttachment = Instance.new("Attachment")
+	startAttachment.Parent = startPart
+
+	local endAttachment = Instance.new("Attachment")
+	endAttachment.Parent = endPart
+
+	local hue = tracerRainbow and getRainbowHue(0) or tracerHue
+	local beamColor = getColor(hue, tracerBrightness)
+
+	local beam = Instance.new("Beam")
+	beam.Name = "LocalTracerBeam"
+	beam.Attachment0 = startAttachment
+	beam.Attachment1 = endAttachment
+	beam.FaceCamera = true
+	beam.LightEmission = 1
+	beam.LightInfluence = 0
+	beam.Width0 = tracerWidth
+	beam.Width1 = tracerWidth * 0.35
+	beam.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1 - tracerOpacity),
+		NumberSequenceKeypoint.new(1, math.clamp(1 - tracerOpacity + 0.25, 0, 1))
+	})
+	beam.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, beamColor),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(1, beamColor)
+	})
+
+	if tracerTextureId ~= "" then
+		beam.Texture = tracerTextureId
+		beam.TextureLength = 2
+		beam.TextureSpeed = 8
+		beam.TextureMode = Enum.TextureMode.Wrap
+	end
+
+	beam.Parent = startPart
+
+	task.delay(tracerLifetime, function()
+		if startPart then
+			startPart:Destroy()
+		end
+
+		if endPart then
+			endPart:Destroy()
+		end
+	end)
+end
+
+local function fireTracer()
+	if not unlocked or not tracersEnabled then
+		return
+	end
+
+	local rootPart = getRootPart()
+	if not rootPart then
+		return
+	end
+
+	local startPosition = rootPart.Position
+	local mousePosition = mouse.Hit.Position
+	local direction = mousePosition - startPosition
+
+	if direction.Magnitude <= 0 then
+		return
+	end
+
+	direction = direction.Unit
+
+	local raycastParams = RaycastParams.new()
+	raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+	raycastParams.FilterDescendantsInstances = { localPlayer.Character }
+	raycastParams.IgnoreWater = true
+
+	local result = workspace:Raycast(startPosition, direction * tracerRange, raycastParams)
+	local endPosition = result and result.Position or startPosition + direction * tracerRange
+
+	createTracerBeam(startPosition, endPosition)
+	playTracerSound(rootPart)
+
+	if result then
+		createImpactBurst(result.Position)
+	end
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	clearOldChams(player)
+end)
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MahloxxChamsGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Name = "MainFrame"
+frame.Size = UDim2.fromOffset(360, 540)
+frame.Position = UDim2.new(0, 24, 0.5, -270)
+frame.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.ClipsDescendants = false
+frame.Parent = screenGui
+
+local frameCorner = Instance.new("UICorner")
+frameCorner.CornerRadius = UDim.new(0, 10)
+frameCorner.Parent = frame
+
+local frameStroke = Instance.new("UIStroke")
+frameStroke.Color = Color3.fromRGB(80, 160, 220)
+frameStroke.Thickness = 2
+frameStroke.Parent = frame
+
+local mainGlow = Instance.new("Frame")
+mainGlow.Name = "MainGlow"
+mainGlow.Size = UDim2.new(1, 30, 1, 30)
+mainGlow.Position = UDim2.fromOffset(-15, -15)
+mainGlow.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+mainGlow.BackgroundTransparency = 0.78
+mainGlow.BorderSizePixel = 0
+mainGlow.ZIndex = 0
+mainGlow.Parent = frame
+
+local mainGlowCorner = Instance.new("UICorner")
+mainGlowCorner.CornerRadius = UDim.new(0, 18)
+mainGlowCorner.Parent = mainGlow
+
+local particleLayer = Instance.new("Frame")
+particleLayer.Name = "ParticleLayer"
+particleLayer.Size = UDim2.new(1, 0, 1, 0)
+particleLayer.BackgroundTransparency = 1
+particleLayer.ClipsDescendants = true
+particleLayer.ZIndex = 1
+particleLayer.Parent = frame
+
+local particles = {}
+
+for i = 1, 28 do
+	local particle = Instance.new("Frame")
+	particle.Size = UDim2.fromOffset(math.random(2, 4), math.random(2, 4))
+	particle.Position = UDim2.fromOffset(math.random(0, 360), math.random(0, 540))
+	particle.BackgroundColor3 = Color3.fromRGB(80, 180, 255)
+	particle.BackgroundTransparency = math.random(25, 65) / 100
+	particle.BorderSizePixel = 0
+	particle.ZIndex = 1
+	particle.Parent = particleLayer
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = particle
+
+	table.insert(particles, {
+		object = particle,
+		x = math.random(0, 360),
+		y = math.random(0, 540),
+		speed = math.random(12, 34) / 10,
+		offset = math.random()
+	})
+end
+
+local authContent = Instance.new("Frame")
+authContent.Size = UDim2.new(1, 0, 1, 0)
+authContent.BackgroundTransparency = 1
+authContent.ZIndex = 3
+authContent.Parent = frame
+
+local menuContent = Instance.new("Frame")
+menuContent.Size = UDim2.new(1, 0, 1, 0)
+menuContent.BackgroundTransparency = 1
+menuContent.Visible = false
+menuContent.ZIndex = 3
+menuContent.Parent = frame
+
+local function makeLabel(parent, text, x, y, w)
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromOffset(w or 220, 20)
+	label.Position = UDim2.fromOffset(x, y)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = Color3.fromRGB(235, 245, 255)
+	label.TextSize = 13
+	label.Font = Enum.Font.SciFi
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.ZIndex = 4
+	label.Parent = parent
+	return label
+end
+
+local function makeButton(parent, text, x, y, w, h)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.fromOffset(w, h or 28)
+	button.Position = UDim2.fromOffset(x, y)
+	button.BackgroundColor3 = Color3.fromRGB(34, 36, 48)
+	button.BorderSizePixel = 0
+	button.Text = text
+	button.TextColor3 = Color3.fromRGB(240, 248, 255)
+	button.TextSize = 12
+	button.Font = Enum.Font.SciFi
+	button.AutoButtonColor = false
+	button.ZIndex = 4
+	button.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = button
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(65, 95, 130)
+	stroke.Thickness = 1
+	stroke.Parent = button
+
+	return button
+end
+
+local function makeBox(parent, placeholder, x, y, w)
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.fromOffset(w, 30)
+	box.Position = UDim2.fromOffset(x, y)
+	box.BackgroundColor3 = Color3.fromRGB(25, 27, 36)
+	box.BorderSizePixel = 0
+	box.PlaceholderText = placeholder
+	box.Text = ""
+	box.TextColor3 = Color3.fromRGB(245, 248, 255)
+	box.PlaceholderColor3 = Color3.fromRGB(120, 130, 145)
+	box.TextSize = 12
+	box.Font = Enum.Font.Gotham
+	box.ClearTextOnFocus = false
+	box.ZIndex = 4
+	box.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = box
+
+	return box
+end
+
+local function makePreview(parent, x, y)
+	local preview = Instance.new("Frame")
+	preview.Size = UDim2.fromOffset(28, 28)
+	preview.Position = UDim2.fromOffset(x, y)
+	preview.BorderSizePixel = 0
+	preview.ZIndex = 4
+	preview.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = preview
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(95, 120, 160)
+	stroke.Thickness = 1
+	stroke.Parent = preview
+
+	return preview
+end
+
+local function makeSlider(parent, x, y, w, sliderType, target)
+	local holder = Instance.new("TextButton")
+	holder.Size = UDim2.fromOffset(w, 18)
+	holder.Position = UDim2.fromOffset(x, y)
+	holder.BackgroundColor3 = Color3.fromRGB(35, 37, 48)
+	holder.BorderSizePixel = 0
+	holder.Text = ""
+	holder.AutoButtonColor = false
+	holder.ZIndex = 4
+	holder.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = holder
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new(1, 0, 1, 0)
+	fill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	fill.BorderSizePixel = 0
+	fill.ZIndex = 4
+	fill.Parent = holder
+
+	local fillCorner = Instance.new("UICorner")
+	fillCorner.CornerRadius = UDim.new(0, 6)
+	fillCorner.Parent = fill
+
+	local gradient = Instance.new("UIGradient")
+	gradient.Parent = fill
+
+	if sliderType == "hue" then
+		gradient.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+			ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+			ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
+			ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
+			ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0))
+		})
+	elseif sliderType == "brightness" then
+		gradient.Color = ColorSequence.new(Color3.fromRGB(0, 0, 0), Color3.fromRGB(255, 255, 255))
+	else
+		gradient.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.85),
+			NumberSequenceKeypoint.new(1, 0)
+		})
+	end
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(7, 24)
+	knob.Position = UDim2.fromOffset(w - 3, -3)
+	knob.BackgroundColor3 = Color3.fromRGB(245, 250, 255)
+	knob.BorderSizePixel = 0
+	knob.ZIndex = 5
+	knob.Parent = holder
+
+	local knobCorner = Instance.new("UICorner")
+	knobCorner.CornerRadius = UDim.new(0, 4)
+	knobCorner.Parent = knob
+
+	holder.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			activeSlider = {
+				holder = holder,
+				knob = knob,
+				sliderType = sliderType,
+				target = target
+			}
+		end
+	end)
+
+	return {
+		holder = holder,
+		fill = fill,
+		gradient = gradient,
+		knob = knob,
+		sliderType = sliderType,
+		target = target
+	}
+end
+
+local authTitle = makeLabel(authContent, "Mahloxx Chams Menu", 18, 20, 320)
+authTitle.TextSize = 20
+
+local authSubtitle = makeLabel(authContent, "Enter your key to unlock the control panel.", 18, 54, 320)
+authSubtitle.TextColor3 = Color3.fromRGB(155, 170, 190)
+authSubtitle.Font = Enum.Font.Gotham
+
+local keyBox = makeBox(authContent, "Paste key here", 18, 112, 324)
+keyBox.Size = UDim2.fromOffset(324, 36)
+
+local getKeyButton = makeButton(authContent, "Get Key", 18, 168, 154, 34)
+getKeyButton.BackgroundColor3 = Color3.fromRGB(45, 105, 210)
+
+local validateButton = makeButton(authContent, "Validate Key", 188, 168, 154, 34)
+validateButton.BackgroundColor3 = Color3.fromRGB(45, 145, 100)
+
+local keyStatus = makeLabel(authContent, "", 18, 220, 324)
+keyStatus.TextColor3 = Color3.fromRGB(155, 170, 190)
+keyStatus.Font = Enum.Font.Gotham
+
+local menuTitle = makeLabel(menuContent, "Mahloxx Chams Menu", 18, 14, 320)
+menuTitle.TextSize = 20
+
+local masterTab = Instance.new("Frame")
+masterTab.Size = UDim2.new(1, 0, 1, -62)
+masterTab.Position = UDim2.fromOffset(0, 62)
+masterTab.BackgroundTransparency = 1
+masterTab.Visible = true
+masterTab.ZIndex = 3
+masterTab.Parent = menuContent
+
+local customizationTab = Instance.new("Frame")
+customizationTab.Size = UDim2.new(1, 0, 1, -62)
+customizationTab.Position = UDim2.fromOffset(0, 62)
+customizationTab.BackgroundTransparency = 1
+customizationTab.Visible = false
+customizationTab.ZIndex = 3
+customizationTab.Parent = menuContent
+
+local tracersTab = Instance.new("Frame")
+tracersTab.Size = UDim2.new(1, 0, 1, -62)
+tracersTab.Position = UDim2.fromOffset(0, 62)
+tracersTab.BackgroundTransparency = 1
+tracersTab.Visible = false
+tracersTab.ZIndex = 3
+tracersTab.Parent = menuContent
+
+local tabsDock = Instance.new("Frame")
+tabsDock.Name = "FloatingTabs"
+tabsDock.Size = UDim2.fromOffset(170, 118)
+tabsDock.BackgroundColor3 = Color3.fromRGB(5, 5, 10)
+tabsDock.BackgroundTransparency = 0.12
+tabsDock.BorderSizePixel = 0
+tabsDock.Visible = false
+tabsDock.ZIndex = 5
+tabsDock.Parent = screenGui
+
+local tabsDockCorner = Instance.new("UICorner")
+tabsDockCorner.CornerRadius = UDim.new(0, 10)
+tabsDockCorner.Parent = tabsDock
+
+local tabsDockStroke = Instance.new("UIStroke")
+tabsDockStroke.Color = Color3.fromRGB(80, 160, 255)
+tabsDockStroke.Thickness = 1
+tabsDockStroke.Transparency = 0.05
+tabsDockStroke.Parent = tabsDock
+
+local tabsGlow = Instance.new("Frame")
+tabsGlow.Name = "TabsGlow"
+tabsGlow.Size = UDim2.fromOffset(188, 136)
+tabsGlow.BackgroundColor3 = Color3.fromRGB(0, 90, 255)
+tabsGlow.BackgroundTransparency = 0.72
+tabsGlow.BorderSizePixel = 0
+tabsGlow.Visible = false
+tabsGlow.ZIndex = 4
+tabsGlow.Parent = screenGui
+
+local tabsGlowCorner = Instance.new("UICorner")
+tabsGlowCorner.CornerRadius = UDim.new(0, 14)
+tabsGlowCorner.Parent = tabsGlow
+
+local masterTabButton = makeButton(tabsDock, "Master", 12, 10, 146, 30)
+local customizationTabButton = makeButton(tabsDock, "Customization", 12, 46, 146, 30)
+local tracersTabButton = makeButton(tabsDock, "Tracers", 12, 82, 146, 30)
+masterTabButton.ZIndex = 6
+customizationTabButton.ZIndex = 6
+tracersTabButton.ZIndex = 6
+
+local function switchTab(tabName)
+	masterTab.Visible = tabName == "Master"
+	customizationTab.Visible = tabName == "Customization"
+	tracersTab.Visible = tabName == "Tracers"
+
+	masterTabButton.BackgroundColor3 = tabName == "Master" and Color3.fromRGB(55, 125, 220) or Color3.fromRGB(34, 36, 48)
+	customizationTabButton.BackgroundColor3 = tabName == "Customization" and Color3.fromRGB(55, 125, 220) or Color3.fromRGB(34, 36, 48)
+	tracersTabButton.BackgroundColor3 = tabName == "Tracers" and Color3.fromRGB(55, 125, 220) or Color3.fromRGB(34, 36, 48)
+end
+
+masterTabButton.MouseButton1Click:Connect(function()
+	switchTab("Master")
+end)
+
+customizationTabButton.MouseButton1Click:Connect(function()
+	switchTab("Customization")
+end)
+
+tracersTabButton.MouseButton1Click:Connect(function()
+	switchTab("Tracers")
+end)
+
+local status = makeLabel(masterTab, "Status: Disabled", 18, 20, 300)
+status.TextColor3 = Color3.fromRGB(155, 170, 190)
+status.Font = Enum.Font.Gotham
+
+local toggleButton = makeButton(masterTab, "Enable Chams", 18, 58, 324, 36)
+toggleButton.BackgroundColor3 = Color3.fromRGB(45, 105, 210)
+
+keybindButton = makeButton(masterTab, "GUI Key: K", 18, 112, 324, 34)
+
+local masterHint = makeLabel(masterTab, "Press the selected key to hide or show this menu.", 18, 158, 324)
+masterHint.TextColor3 = Color3.fromRGB(140, 155, 175)
+masterHint.Font = Enum.Font.Gotham
+
+makeLabel(customizationTab, "Color 1", 18, 12, 120)
+local color1Preview = makePreview(customizationTab, 314, 8)
+local color1RainbowButton = makeButton(customizationTab, "Rainbow: Off", 176, 8, 124, 28)
+
+makeLabel(customizationTab, "Hue", 18, 48, 90)
+local color1HueSlider = makeSlider(customizationTab, 112, 48, 230, "hue", 1)
+
+makeLabel(customizationTab, "Brightness", 18, 82, 90)
+local color1BrightnessSlider = makeSlider(customizationTab, 112, 82, 230, "brightness", 1)
+
+makeLabel(customizationTab, "Opacity", 18, 116, 90)
+local color1OpacitySlider = makeSlider(customizationTab, 112, 116, 230, "opacity", 1)
+
+makeLabel(customizationTab, "Color 2", 18, 172, 120)
+local color2Preview = makePreview(customizationTab, 314, 168)
+local color2RainbowButton = makeButton(customizationTab, "Rainbow: On", 176, 168, 124, 28)
+
+makeLabel(customizationTab, "Hue", 18, 208, 90)
+local color2HueSlider = makeSlider(customizationTab, 112, 208, 230, "hue", 2)
+
+makeLabel(customizationTab, "Brightness", 18, 242, 90)
+local color2BrightnessSlider = makeSlider(customizationTab, 112, 242, 230, "brightness", 2)
+
+makeLabel(customizationTab, "Opacity", 18, 276, 90)
+local color2OpacitySlider = makeSlider(customizationTab, 112, 276, 230, "opacity", 2)
+
+local tracerStatus = makeLabel(tracersTab, "Status: Disabled", 18, 8, 300)
+tracerStatus.TextColor3 = Color3.fromRGB(155, 170, 190)
+tracerStatus.Font = Enum.Font.Gotham
+
+local tracerToggleButton = makeButton(tracersTab, "Enable Tracers", 18, 42, 324, 34)
+tracerToggleButton.BackgroundColor3 = Color3.fromRGB(45, 105, 210)
+
+makeLabel(tracersTab, "Tracer Color", 18, 92, 120)
+local tracerPreview = makePreview(tracersTab, 314, 88)
+local tracerRainbowButton = makeButton(tracersTab, "Rainbow: Off", 176, 88, 124, 28)
+
+makeLabel(tracersTab, "Hue", 18, 126, 90)
+local tracerHueSlider = makeSlider(tracersTab, 112, 126, 230, "hue", 3)
+
+makeLabel(tracersTab, "Brightness", 18, 160, 90)
+local tracerBrightnessSlider = makeSlider(tracersTab, 112, 160, 230, "brightness", 3)
+
+makeLabel(tracersTab, "Opacity", 18, 194, 90)
+local tracerOpacitySlider = makeSlider(tracersTab, 112, 194, 230, "opacity", 3)
+
+makeLabel(tracersTab, "Size", 18, 228, 90)
+local tracerSizeSlider = makeSlider(tracersTab, 112, 228, 230, "size", 3)
+
+makeLabel(tracersTab, "Texture ID", 18, 270, 100)
+local tracerTextureBox = makeBox(tracersTab, "Optional beam texture asset ID", 112, 264, 230)
+
+makeLabel(tracersTab, "Sound ID", 18, 312, 100)
+local tracerSoundBox = makeBox(tracersTab, "Default: 6656872710", 112, 306, 230)
+
+local tracerHint = makeLabel(tracersTab, "Left click fires a local beam with an impact burst.", 18, 352, 324)
+tracerHint.TextColor3 = Color3.fromRGB(140, 155, 175)
+tracerHint.Font = Enum.Font.Gotham
+
+local allSliders = {
+	color1HueSlider,
+	color1BrightnessSlider,
+	color1OpacitySlider,
+	color2HueSlider,
+	color2BrightnessSlider,
+	color2OpacitySlider,
+	tracerHueSlider,
+	tracerBrightnessSlider,
+	tracerOpacitySlider,
+	tracerSizeSlider
+}
+
+getKeyButton.MouseButton1Click:Connect(function()
+	local copied = false
+
+	if setclipboard then
+		copied = pcall(function()
+			setclipboard(KEY_URL)
+		end)
+	end
+
+	if copied then
+		keyStatus.Text = "Key link copied to clipboard."
+		keyStatus.TextColor3 = Color3.fromRGB(90, 230, 150)
+	else
+		keyStatus.Text = KEY_URL
+		keyStatus.TextColor3 = Color3.fromRGB(230, 220, 120)
+	end
+end)
+
+validateButton.MouseButton1Click:Connect(function()
+	if keyBox.Text == REQUIRED_KEY then
+		unlocked = true
+		authContent.Visible = false
+		menuContent.Visible = true
+		tabsDock.Visible = guiVisible
+		tabsGlow.Visible = guiVisible
+		keyBox.Text = ""
+		keyStatus.Text = ""
+	else
+		stopChams()
+		tracersEnabled = false
+		keyStatus.Text = "Invalid key."
+		keyStatus.TextColor3 = Color3.fromRGB(235, 90, 110)
+	end
+end)
+
+keybindButton.MouseButton1Click:Connect(function()
+	waitingForKeybind = true
+	keybindButton.Text = "Press any key..."
+end)
+
+toggleButton.MouseButton1Click:Connect(function()
+	if not unlocked then
+		stopChams()
+		return
+	end
+
+	if chamsEnabled then
+		stopChams()
+	else
+		startChams()
+	end
+end)
+
+tracerToggleButton.MouseButton1Click:Connect(function()
+	if not unlocked then
+		tracersEnabled = false
+		return
+	end
+
+	tracersEnabled = not tracersEnabled
+end)
+
+tracerRainbowButton.MouseButton1Click:Connect(function()
+	if not unlocked then
+		return
+	end
+
+	tracerRainbow = not tracerRainbow
+end)
+
+tracerTextureBox.FocusLost:Connect(function()
+	tracerTextureId = assetId(tracerTextureBox.Text)
+end)
+
+tracerSoundBox.FocusLost:Connect(function()
+	local newId = assetId(tracerSoundBox.Text)
+	if newId ~= "" then
+		tracerSoundId = newId
+	end
+end)
+
+local function setSliderValue(sliderData, input)
+	local relativeX = math.clamp(input.Position.X - sliderData.holder.AbsolutePosition.X, 0, sliderData.holder.AbsoluteSize.X)
+	local value = relativeX / sliderData.holder.AbsoluteSize.X
+
+	if sliderData.target == 1 then
+		if sliderData.sliderType == "hue" then
+			color1Hue = value
+			color1Rainbow = false
+		elseif sliderData.sliderType == "brightness" then
+			color1Brightness = value
+		elseif sliderData.sliderType == "opacity" then
+			color1Opacity = value
+		end
+	elseif sliderData.target == 2 then
+		if sliderData.sliderType == "hue" then
+			color2Hue = value
+			color2Rainbow = false
+		elseif sliderData.sliderType == "brightness" then
+			color2Brightness = value
+		elseif sliderData.sliderType == "opacity" then
+			color2Opacity = value
+		end
+	else
+		if sliderData.sliderType == "hue" then
+			tracerHue = value
+			tracerRainbow = false
+		elseif sliderData.sliderType == "brightness" then
+			tracerBrightness = value
+		elseif sliderData.sliderType == "opacity" then
+			tracerOpacity = value
+		elseif sliderData.sliderType == "size" then
+			tracerWidth = 0.03 + (value * 0.42)
+		end
+	end
+
+	applyColors()
+end
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed or UserInputService:GetFocusedTextBox() then
+		return
+	end
+
+	if waitingForKeybind and input.KeyCode ~= Enum.KeyCode.Unknown then
+		guiToggleKey = input.KeyCode
+		waitingForKeybind = false
+
+		if keybindButton then
+			keybindButton.Text = "GUI Key: " .. input.KeyCode.Name
+		end
+
+		return
+	end
+
+	if input.KeyCode == guiToggleKey and toggleGuiVisibility then
+		toggleGuiVisibility()
+		return
+	end
+
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		fireTracer()
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if activeSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		setSliderValue(activeSlider, input)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		activeSlider = nil
+	end
+end)
+
+color1RainbowButton.MouseButton1Click:Connect(function()
+	if unlocked then
+		color1Rainbow = not color1Rainbow
+		applyColors()
+	end
+end)
+
+color2RainbowButton.MouseButton1Click:Connect(function()
+	if unlocked then
+		color2Rainbow = not color2Rainbow
+		applyColors()
+	end
+end)
+
+local dragging = false
+local dragStart = nil
+local startPosition = nil
+local shownFramePosition = frame.Position
+
+local function updateFloatingTabsPosition()
+	local framePos = frame.AbsolutePosition
+	local frameSize = frame.AbsoluteSize
+	local dockX = framePos.X + frameSize.X + 12
+	local dockY = framePos.Y + 58
+
+	tabsDock.Position = UDim2.fromOffset(dockX, dockY)
+	tabsGlow.Position = UDim2.fromOffset(dockX - 9, dockY - 9)
+end
+
+local function updateDrag(input)
+	local delta = input.Position - dragStart
+	frame.Position = UDim2.new(
+		startPosition.X.Scale,
+		startPosition.X.Offset + delta.X,
+		startPosition.Y.Scale,
+		startPosition.Y.Offset + delta.Y
+	)
+
+	if guiVisible then
+		shownFramePosition = frame.Position
+		updateFloatingTabsPosition()
+	end
+end
+
+frame.InputBegan:Connect(function(input)
+	if activeSlider then
+		return
+	end
+
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPosition = frame.Position
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and not activeSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		updateDrag(input)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+local function getHiddenFramePosition()
+	return UDim2.new(shownFramePosition.X.Scale, shownFramePosition.X.Offset - 42, shownFramePosition.Y.Scale, shownFramePosition.Y.Offset)
+end
+
+toggleGuiVisibility = function()
+	guiVisible = not guiVisible
+
+	if guiVisible then
+		frame.Visible = true
+
+		if unlocked then
+			tabsDock.Visible = true
+			tabsGlow.Visible = true
+		end
+
+		frame.Position = getHiddenFramePosition()
+		updateFloatingTabsPosition()
+
+		local dockShown = tabsDock.Position
+		local glowShown = tabsGlow.Position
+
+		tabsDock.Position = dockShown + UDim2.fromOffset(30, 0)
+		tabsGlow.Position = glowShown + UDim2.fromOffset(40, 0)
+
+		TweenService:Create(frame, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = shownFramePosition }):Play()
+		TweenService:Create(tabsDock, TweenInfo.new(0.34, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = dockShown }):Play()
+		TweenService:Create(tabsGlow, TweenInfo.new(0.38, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = glowShown }):Play()
+	else
+		shownFramePosition = frame.Position
+		updateFloatingTabsPosition()
+
+		TweenService:Create(frame, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Position = getHiddenFramePosition() }):Play()
+		TweenService:Create(tabsDock, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Position = tabsDock.Position + UDim2.fromOffset(38, 0) }):Play()
+		TweenService:Create(tabsGlow, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Position = tabsGlow.Position + UDim2.fromOffset(48, 0) }):Play()
+
+		task.delay(0.23, function()
+			if not guiVisible then
+				frame.Visible = false
+				tabsDock.Visible = false
+				tabsGlow.Visible = false
+			end
+		end)
+	end
+end
+
+local function setKnob(slider, value)
+	slider.knob.Position = UDim2.fromOffset((slider.holder.AbsoluteSize.X * value) - 3, -3)
+end
+
+local function refreshSliderVisuals()
+	for _, slider in ipairs(allSliders) do
+		local value = 1
+
+		if slider.target == 1 then
+			value = slider.sliderType == "hue" and color1Hue or slider.sliderType == "brightness" and color1Brightness or color1Opacity
+		elseif slider.target == 2 then
+			value = slider.sliderType == "hue" and color2Hue or slider.sliderType == "brightness" and color2Brightness or color2Opacity
+		else
+			if slider.sliderType == "hue" then
+				value = tracerHue
+			elseif slider.sliderType == "brightness" then
+				value = tracerBrightness
+			elseif slider.sliderType == "opacity" then
+				value = tracerOpacity
+			else
+				value = math.clamp((tracerWidth - 0.03) / 0.42, 0, 1)
+			end
+		end
+
+		setKnob(slider, value)
+
+		if slider.sliderType == "brightness" then
+			local hue = slider.target == 1 and color1Hue or slider.target == 2 and color2Hue or tracerHue
+			slider.gradient.Color = ColorSequence.new(Color3.fromRGB(0, 0, 0), getColor(hue, 1))
+		elseif slider.sliderType == "opacity" or slider.sliderType == "size" then
+			local hue = slider.target == 1 and color1Hue or slider.target == 2 and color2Hue or tracerHue
+			local brightness = slider.target == 1 and color1Brightness or slider.target == 2 and color2Brightness or tracerBrightness
+			slider.fill.BackgroundColor3 = getColor(hue, brightness)
+		end
+	end
+end
+
+local function refreshGui()
+	local neonColor = Color3.fromHSV((tick() * 0.32) % 1, 0.9, 1)
+
+	frameStroke.Color = neonColor
+	mainGlow.BackgroundColor3 = neonColor
+	tabsGlow.BackgroundColor3 = neonColor
+	tabsDockStroke.Color = neonColor
+
+	if guiVisible then
+		updateFloatingTabsPosition()
+	end
+
+	for _, particleData in ipairs(particles) do
+		particleData.y -= particleData.speed
+
+		if particleData.y < -10 then
+			particleData.y = frame.AbsoluteSize.Y + 10
+			particleData.x = math.random(0, math.max(frame.AbsoluteSize.X, 1))
+		end
+
+		local sway = math.sin(tick() * 2 + particleData.offset * 10) * 8
+		particleData.object.Position = UDim2.fromOffset(particleData.x + sway, particleData.y)
+		particleData.object.BackgroundColor3 = neonColor
+	end
+
+	status.Text = chamsEnabled and "Status: Enabled" or "Status: Disabled"
+	status.TextColor3 = chamsEnabled and Color3.fromRGB(90, 230, 150) or Color3.fromRGB(155, 170, 190)
+	toggleButton.Text = chamsEnabled and "Disable Chams" or "Enable Chams"
+	toggleButton.BackgroundColor3 = chamsEnabled and Color3.fromRGB(190, 55, 75) or Color3.fromRGB(45, 105, 210)
+
+	tracerStatus.Text = tracersEnabled and "Status: Enabled" or "Status: Disabled"
+	tracerStatus.TextColor3 = tracersEnabled and Color3.fromRGB(90, 230, 150) or Color3.fromRGB(155, 170, 190)
+	tracerToggleButton.Text = tracersEnabled and "Disable Tracers" or "Enable Tracers"
+	tracerToggleButton.BackgroundColor3 = tracersEnabled and Color3.fromRGB(190, 55, 75) or Color3.fromRGB(45, 105, 210)
+
+	keybindButton.BackgroundColor3 = waitingForKeybind and neonColor or Color3.fromRGB(34, 36, 48)
+
+	local previewHue1 = color1Rainbow and getRainbowHue(0) or color1Hue
+	local previewHue2 = color2Rainbow and getRainbowHue(0.5) or color2Hue
+	local tracerPreviewHue = tracerRainbow and getRainbowHue(0.25) or tracerHue
+
+	color1Preview.BackgroundColor3 = getColor(previewHue1, color1Brightness)
+	color1Preview.BackgroundTransparency = 1 - color1Opacity
+	color2Preview.BackgroundColor3 = getColor(previewHue2, color2Brightness)
+	color2Preview.BackgroundTransparency = 1 - color2Opacity
+	tracerPreview.BackgroundColor3 = getColor(tracerPreviewHue, tracerBrightness)
+	tracerPreview.BackgroundTransparency = 1 - tracerOpacity
+
+	color1RainbowButton.Text = color1Rainbow and "Rainbow: On" or "Rainbow: Off"
+	color2RainbowButton.Text = color2Rainbow and "Rainbow: On" or "Rainbow: Off"
+	tracerRainbowButton.Text = tracerRainbow and "Rainbow: On" or "Rainbow: Off"
+
+	color1RainbowButton.BackgroundColor3 = color1Rainbow and Color3.fromRGB(55, 125, 220) or Color3.fromRGB(34, 36, 48)
+	color2RainbowButton.BackgroundColor3 = color2Rainbow and Color3.fromRGB(55, 125, 220) or Color3.fromRGB(34, 36, 48)
+	tracerRainbowButton.BackgroundColor3 = tracerRainbow and Color3.fromRGB(55, 125, 220) or Color3.fromRGB(34, 36, 48)
+
+	refreshSliderVisuals()
+end
+
+RunService.RenderStepped:Connect(refreshGui)
+
+switchTab("Master")
+refreshGui()
